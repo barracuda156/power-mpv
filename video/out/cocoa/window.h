@@ -42,6 +42,11 @@
     NSUInteger _fs_saved_style_mask;
     NSInteger _fs_saved_level;
     BOOL _in_fullscreen;
+    // 10.5 only: -[NSWindow setStyleMask:] does not exist before 10.6, so this
+    // window cannot be made borderless in place. Manual fullscreen moves the
+    // view hierarchy into this second, borderless window instead. Always nil
+    // on 10.6+.
+    MpvVideoWindow *_fs_window;
 }
 @property(nonatomic, retain) MpvCocoaAdapter *adapter;
 - (BOOL)canBecomeKeyWindow;

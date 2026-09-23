@@ -37,6 +37,7 @@
 - (void)windowDidChangePhysicalScreen;
 - (void)windowDidEnterFullScreen;
 - (void)windowDidExitFullScreen;
+- (void)moveContentViewToWindow:(NSWindow *)target;
 
 - (BOOL)isInFullScreenMode;
 - (BOOL)wantsNativeFullscreen;

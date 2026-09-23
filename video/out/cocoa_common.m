@@ -1333,6 +1333,35 @@ int vo_cocoa_control(struct vo *vo, int *events, int request, void *arg)
     vo_cocoa_anim_unlock([self vout]);
 }
 
+// 10.5 only: -[NSWindow setStyleMask:] does not exist before 10.6, so
+// the manual fullscreen path in window.m covers the screen with a second,
+// borderless window and moves the view hierarchy — and with it the GL
+// drawable — across. s->window keeps pointing at the windowed window
+// throughout; only the view's parent changes. Called on the main thread with
+// the VO thread blocked in VOCTRL_VO_OPTS_CHANGED, so no frame is in flight.
+- (void)moveContentViewToWindow:(NSWindow *)target
+{
+    struct vo_cocoa_state *s = [self vout]->cocoa;
+    NSView *parent = [target contentView];
+
+    if (!s->view || !parent || [s->view superview] == parent)
+        return;
+
+    // Drop the drawable first: an NSOpenGLContext left attached across
+    // a window change points at a dead surface.
+    [s->nsgl_ctx clearDrawable];
+
+    // s->view holds the +1 from -alloc in create_ui() in addition to its
+    // superview's reference, so it survives -removeFromSuperview. s->video
+    // auto-resizes with it (NSView{Width,Height}Sizable).
+    [s->view removeFromSuperview];
+    [s->view setFrame:[parent bounds]];
+    [parent addSubview:s->view];
+
+    [s->nsgl_ctx setView:s->video];
+    [s->nsgl_ctx update];
+}
+
 - (void)clearDrag
 {
     [self vout]->cocoa->window_is_dragged = false;
