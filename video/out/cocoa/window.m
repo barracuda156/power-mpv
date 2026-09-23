@@ -56,7 +56,31 @@ static void mpv_set_menubar_hidden(BOOL hidden)
 
 - (NSRect)frameRect:(NSRect)frameRect forCenteredContentSize:(NSSize)newSize;
 - (void)setCenteredContentSize:(NSSize)newSize;
+- (void)setStyleMask:(NSWindowStyleMask)style;
+- (void)setCoversScreen:(BOOL)flag;
+- (void)setLegacyFullScreen:(BOOL)willBeFullscreen onScreen:(NSScreen *)target;
+- (void)dismissLegacyFullScreenWindow;
 @end
+
+// -[NSWindow setStyleMask:] is 10.6+. Before that a window's style mask is
+// fixed at creation and the selector does not exist at all, so calling it
+// raises NSInvalidArgumentException. Probe NSWindow itself rather than self:
+// this class overrides the selector, so -respondsToSelector: on an instance
+// would always answer YES. (api-floor §1)
+static BOOL mpv_can_set_style_mask(void)
+{
+#if MAC_OS_X_VERSION_MIN_REQUIRED >= 1060
+    // The deployment target already guarantees the setter exists; 10.6+ builds
+    // keep the original code path with no runtime check and never compile in
+    // any different behavior.
+    return YES;
+#else
+    static int cached = -1;
+    if (cached < 0)
+        cached = [NSWindow instancesRespondToSelector:@selector(setStyleMask:)];
+    return cached != 0;
+#endif
+}
 
 @implementation MpvVideoWindow
 
@@ -97,6 +121,13 @@ static void mpv_set_menubar_hidden(BOOL hidden)
 
 - (void)setStyleMask:(NSWindowStyleMask)style
 {
+    // Pre-10.6 the mask is immutable; do nothing instead of raising. The
+    // fullscreen path uses -setLegacyFullScreen:onScreen: there, and a runtime
+    // border toggle (--border) is simply not expressible — the mask chosen in
+    // create_window() at startup is final.
+    if (!mpv_can_set_style_mask())
+        return;
+
     NSResponder *nR = [self firstResponder];
     [super setStyleMask:style];
     [self makeFirstResponder:nR];
@@ -119,6 +150,11 @@ static void mpv_set_menubar_hidden(BOOL hidden)
         target = [self screen];
     if (!target)
         target = [NSScreen mainScreen];
+
+    if (!mpv_can_set_style_mask()) {
+        [self setLegacyFullScreen:willBeFullscreen onScreen:target];
+        return;
+    }
 
     if (willBeFullscreen) {
         // Save windowed state for restore.
@@ -154,6 +190,106 @@ static void mpv_set_menubar_hidden(BOOL hidden)
 
         [[self adapter] windowDidExitFullScreen];
     }
+}
+
+// --- 10.5 fallback -------------------------------------------------------
+// A window's style mask is immutable before 10.6, so -setFullScreen: cannot
+// turn this window borderless in place. Instead a second, borderless window is
+// created to cover the screen and the view hierarchy — and with it the
+// NSOpenGLContext's drawable — is moved into it, then moved back on the way
+// out. 10.6+ never reaches any of this: mpv_can_set_style_mask() is
+// a compile-time YES there.
+
+- (void)setCoversScreen:(BOOL)flag
+{
+    // Only used so -constrainFrameRect:toScreen: lets the screen-covering
+    // (menubar-overlapping) frame through unclamped on the fullscreen window.
+    _in_fullscreen = flag;
+}
+
+- (void)dismissLegacyFullScreenWindow
+{
+    if (!_fs_window)
+        return;
+
+    mpv_set_menubar_hidden(NO);
+    // Callers must have put this window back on screen first: -setView:
+    // on an NSOpenGLContext whose view sits in an off-screen window leaves
+    // the context without a drawable. The teardown caller (-close) is
+    // the exception, and does not care -- nothing draws again.
+    [[self adapter] moveContentViewToWindow:self];
+
+    [_fs_window setDelegate:nil];
+    [_fs_window close];
+    [_fs_window release];
+    _fs_window = nil;
+}
+
+- (void)setLegacyFullScreen:(BOOL)willBeFullscreen onScreen:(NSScreen *)target
+{
+    if (willBeFullscreen) {
+        // Save windowed state for restore. The style mask is not saved: it
+        // never changes on this path.
+        _fs_saved_frame = [self frame];
+        _fs_saved_level = [self level];
+        _in_fullscreen  = YES;
+
+        _fs_window = [[MpvVideoWindow alloc]
+                         initWithContentRect:[target frame]
+                                   styleMask:NSWindowStyleMaskBorderless
+                                     backing:NSBackingStoreBuffered
+                                       defer:NO
+                                      screen:target];
+        // Own it explicitly rather than relying on -close releasing it.
+        [_fs_window setReleasedWhenClosed:NO];
+        [_fs_window setCoversScreen:YES];
+        [_fs_window setAdapter:[self adapter]];
+        [_fs_window setDelegate:_fs_window];
+        [_fs_window setBackgroundColor:[NSColor blackColor]];
+        // Inherit the windowed level (raised only by --ontop): as on 10.6,
+        // a window above NSMainMenuWindowLevel makes the auto-hide menubar
+        // reveal slide in underneath it, i.e. unreachable.
+        [_fs_window setLevel:[self level]];
+        // -constrainFrameRect: is bypassed by -setCoversScreen: above, so this
+        // pins the exact screen frame no matter what AppKit did during init.
+        [_fs_window setFrame:[target frame] display:NO];
+
+        mpv_set_menubar_hidden(YES);
+        [_fs_window makeKeyAndOrderFront:nil];
+        [[self adapter] moveContentViewToWindow:_fs_window];
+        [self orderOut:nil];
+        [_fs_window makeMainWindow];
+
+        [[self adapter] windowDidEnterFullScreen];
+    } else {
+        _in_fullscreen = NO;
+
+        // Show the windowed window (with the menubar back, so
+        // -constrainFrameRect: sees the real visible frame) *before* moving
+        // the views back into it, so the GL context reattaches to an on-screen
+        // surface.
+        mpv_set_menubar_hidden(NO);
+        [self setLevel:_fs_saved_level];
+        [self setFrame:_fs_saved_frame display:NO];
+        [self makeKeyAndOrderFront:nil];
+        [self makeMainWindow];
+
+        [self dismissLegacyFullScreenWindow];
+
+        [[self adapter] windowDidExitFullScreen];
+    }
+}
+
+- (void)close
+{
+    // Tearing down while still in fullscreen must not leave the borderless
+    // window — and a hidden menubar/dock — behind. _fs_window is always nil on
+    // 10.6+, where this is a plain [super close].
+    if (_fs_window) {
+        _in_fullscreen = NO;
+        [self dismissLegacyFullScreenWindow];
+    }
+    [super close];
 }
 
 - (void)windowDidChangeScreen:(NSNotification *)notification
