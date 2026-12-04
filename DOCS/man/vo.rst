@@ -276,6 +276,20 @@ Available video output drivers are:
     ``--vo-direct3d-exact-backbuffer``
         Always resize the backbuffer to window size.
 
+``gl1`` (macOS, non-Swift Cocoa builds)
+    Fixed-function OpenGL 1.x output for GPUs without fragment shaders, such as
+    the ATI Radeon 9200 in the Mac mini G4. Requires rectangle textures and
+    ``GL_APPLE_ycbcr_422``. Scaling is bilinear only; there is no color
+    management, debanding, interpolation or HDR. During autoprobing it is
+    skipped on any OpenGL 2.0 or newer context, which ``gpu`` handles.
+
+    ``--gl1-planar=<yes|no>``
+        Upload planar 4:2:0 video as is and convert it to RGB with the
+        ``GL_ATI_texture_env_combine3`` combiners in three passes, using the
+        video's color matrix and levels (default: yes, where supported). With
+        ``no``, or without the extension, video is converted to packed 4:2:2 on
+        the CPU and to RGB by the GPU's fixed BT.601 conversion.
+
 ``sdl``
     SDL 2.0+ Render video output driver, depending on system with or without
     hardware acceleration. Should work on all platforms supported by SDL 2.0.

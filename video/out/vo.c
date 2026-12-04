@@ -60,6 +60,7 @@ extern const struct vo_driver video_out_caca;
 extern const struct vo_driver video_out_drm;
 extern const struct vo_driver video_out_direct3d;
 extern const struct vo_driver video_out_sdl;
+extern const struct vo_driver video_out_gl1;
 extern const struct vo_driver video_out_vaapi;
 extern const struct vo_driver video_out_dmabuf_wayland;
 extern const struct vo_driver video_out_wlshm;
@@ -72,6 +73,9 @@ static const struct vo_driver *const video_out_drivers[] =
     // high-quality and well-supported VOs first:
     &video_out_gpu,
     &video_out_gpu_next,
+#if HAVE_GL1_COCOA
+    &video_out_gl1,
+#endif
 
 #if HAVE_VDPAU
     &video_out_vdpau,
