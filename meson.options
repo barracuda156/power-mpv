@@ -77,6 +77,7 @@ option('egl-x11', type: 'feature', value: 'auto', description: 'OpenGL X11 EGL b
 option('gbm', type: 'feature', value: 'auto', description: 'Generic Buffer Manager (GBM)')
 option('gl', type: 'feature', value: 'enabled', description: 'OpenGL context support')
 option('gl-cocoa', type: 'feature', value: 'auto', description: 'OpenGL Cocoa backend')
+option('gl1-cocoa', type: 'feature', value: 'auto', description: 'fixed-function OpenGL 1.x Cocoa video output for GPUs without fragment shaders')
 option('gl-dxinterop', type: 'feature', value: 'auto', description: 'OpenGL/DirectX Interop backend')
 option('gl-win32', type: 'feature', value: 'auto', description: 'OpenGL Win32 backend')
 option('gl-x11', type: 'feature', value: 'disabled', description: 'OpenGL X11/GLX (deprecated/legacy)')

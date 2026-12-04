@@ -1222,6 +1222,15 @@ if features['gl-cocoa']
     endif
 endif
 
+gl1_cocoa = get_option('gl1-cocoa').require(
+    features['gl-cocoa'] and not features.get('swift', false),
+    error_message: 'gl1-cocoa needs the non-Swift gl-cocoa backend!',
+)
+features += {'gl1-cocoa': gl1_cocoa.allowed()}
+if features['gl1-cocoa']
+    sources += files('video/out/vo_gl1.c')
+endif
+
 gl_win32 = get_option('gl-win32').require(
     GL.found() and gl_allowed and features['win32-desktop'],
     error_message: 'GL and win32 desktop were not found!',
