@@ -5357,7 +5357,9 @@ Software Scaler
 
 ``--sws-allow-zimg=<yes|no>``
     Allow using zimg (if the component using the internal swscale wrapper
-    explicitly allows so) (default: yes). In this case, zimg *may* be used, if
+    explicitly allows so) (default: yes, except on PowerPC, where zimg has no
+    SIMD code and is several times slower than libswscale). In this case,
+    zimg *may* be used, if
     the internal zimg wrapper supports the input and output formats. It will
     silently or noisily fall back to libswscale if one of these conditions does
     not apply.
