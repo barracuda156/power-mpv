@@ -42,6 +42,13 @@
 #include "zimg.h"
 #endif
 
+// zimg has no SIMD code for PowerPC; libswscale's AltiVec paths are faster.
+#if defined(__ppc__) || defined(__ppc64__) || defined(__powerpc__) || defined(__powerpc64__)
+#define MP_SWS_ZIMG_SLOW 1
+#else
+#define MP_SWS_ZIMG_SLOW 0
+#endif
+
 //global sws_flags from the command line
 struct sws_opts {
     int scaler;
@@ -85,7 +92,7 @@ const struct m_sub_options sws_conf = {
     .size = sizeof(struct sws_opts),
     .defaults = &(const struct sws_opts){
         .scaler = SWS_LANCZOS,
-        .zimg = true,
+        .zimg = !MP_SWS_ZIMG_SLOW,
     },
 };
 
