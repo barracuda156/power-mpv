@@ -111,6 +111,7 @@ struct priv {
     int gl_major, gl_minor;
     int max_tex_size;
     bool can_planar;
+    bool split_bias;
 
     struct mp_image_params params;
     enum upload_kind kind;
@@ -190,6 +191,7 @@ static bool check_caps(struct vo *vo)
 
     const char *version = (const char *)glGetString(GL_VERSION);
     const char *renderer = (const char *)glGetString(GL_RENDERER);
+    const char *vendor = (const char *)glGetString(GL_VENDOR);
     const char *exts = (const char *)glGetString(GL_EXTENSIONS);
     if (!version || sscanf(version, "%d.%d", &p->gl_major, &p->gl_minor) < 2) {
         MP_ERR(vo, "could not query the OpenGL version\n");
@@ -222,14 +224,19 @@ static bool check_caps(struct vo *vo)
     glGetIntegerv(GL_MAX_RECTANGLE_TEXTURE_SIZE_EXT, &max);
     p->max_tex_size = max > 0 ? max : 2048;
 
+    // NVIDIA's MODULATE_SIGNED_ADD_ATI omits the -0.5 bias.
+    p->split_bias = vendor && strstr(vendor, "NVIDIA");
+
     GLint units = 0;
     glGetIntegerv(GL_MAX_TEXTURE_UNITS, &units);
     p->can_planar = has_ext(p, "GL_ATI_texture_env_combine3") &&
                     (has_ext(p, "GL_ARB_texture_env_combine") ||
                      p->gl_major > 1 || p->gl_minor >= 3) &&
-                    units >= 3;
-    MP_VERBOSE(vo, "texture units: %d, planar combiner path: %s\n", (int)units,
-               p->can_planar ? (p->opt_planar ? "yes" : "disabled") : "no");
+                    units >= (p->split_bias ? 4 : 3);
+    MP_VERBOSE(vo, "texture units: %d, planar combiner path: %s%s\n",
+               (int)units,
+               p->can_planar ? (p->opt_planar ? "yes" : "disabled") : "no",
+               p->can_planar && p->split_bias ? " (bias in 4th stage)" : "");
     return true;
 }
 
@@ -276,7 +283,8 @@ static void set_unpack(int stride, int bytes_per_pixel)
 // Fit out = m[0]*Y + m[1]*U + m[2]*V + c into chan_setup, keeping every
 // combiner intermediate and constant within [0,1] for inputs in [lo, hi].
 static bool stage_channel(const float m[3], float c, const float lo[3],
-                          const float hi[3], struct chan_setup *out)
+                          const float hi[3], bool split_bias,
+                          struct chan_setup *out)
 {
     static const int scales[] = {1, 2, 4};
     for (int s = 0; s < MP_ARRAY_SIZE(scales); s++) {
@@ -295,7 +303,8 @@ static bool stage_channel(const float m[3], float c, const float lo[3],
         cs.o0 = cs.bias ? offset + 0.5f : offset;
         fits &= cs.o0 >= 0 && cs.o0 <= 1.0f;
         float t = cs.o0;
-        for (int j = 0; j < 2 && fits; j++) {
+        int checked = split_bias && cs.bias && cs.scale == 1 ? 3 : 2;
+        for (int j = 0; j < checked && fits; j++) {
             t += cs.k[j] * (cs.inv[j] ? 1.0f - lo[j] : hi[j]);
             fits &= t <= 1.0f + 1e-4f;
         }
@@ -324,7 +333,7 @@ static bool setup_planar_matrix(struct vo *vo)
 
     for (int i = 0; i < 3; i++) {
         float row[3] = { m.mat.m[i][0], m.mat.m[i][1], m.mat.m[i][2] };
-        if (!stage_channel(row, m.c[i], lo, hi, &p->chan[i])) {
+        if (!stage_channel(row, m.c[i], lo, hi, p->split_bias, &p->chan[i])) {
             MP_ERR(vo, "colour matrix row %d does not fit the combiners\n", i);
             return false;
         }
@@ -455,9 +464,10 @@ static void draw_quad(float x0, float y0, float x1, float y1,
     glEnd();
 }
 
-static void set_combiner_stage(int unit, const struct chan_setup *cs)
+static void set_combiner_stage(int unit, const struct chan_setup *cs,
+                               bool split_bias)
 {
-    bool last = unit == 2;
+    bool last = unit == 2 && !split_bias;
     glActiveTexture(GL_TEXTURE0 + unit);
     glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_COMBINE);
     glTexEnvi(GL_TEXTURE_ENV, GL_COMBINE_RGB, last && cs->bias ?
@@ -475,6 +485,21 @@ static void set_combiner_stage(int unit, const struct chan_setup *cs)
     glTexEnvf(GL_TEXTURE_ENV, GL_RGB_SCALE, last ? cs->scale : 1);
 }
 
+static void set_bias_stage(const struct chan_setup *cs)
+{
+    static const GLfloat zero[4] = {0};
+    glActiveTexture(GL_TEXTURE3);
+    glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_COMBINE);
+    glTexEnvi(GL_TEXTURE_ENV, GL_COMBINE_RGB,
+              cs->bias ? GL_ADD_SIGNED : GL_REPLACE);
+    glTexEnvi(GL_TEXTURE_ENV, GL_SOURCE0_RGB, GL_PREVIOUS);
+    glTexEnvi(GL_TEXTURE_ENV, GL_OPERAND0_RGB, GL_SRC_COLOR);
+    glTexEnvi(GL_TEXTURE_ENV, GL_SOURCE1_RGB, GL_CONSTANT);
+    glTexEnvi(GL_TEXTURE_ENV, GL_OPERAND1_RGB, GL_SRC_COLOR);
+    glTexEnvfv(GL_TEXTURE_ENV, GL_TEXTURE_ENV_COLOR, zero);
+    glTexEnvf(GL_TEXTURE_ENV, GL_RGB_SCALE, cs->scale);
+}
+
 static void draw_planar(struct vo *vo)
 {
     struct priv *p = vo->priv;
@@ -482,17 +507,20 @@ static void draw_planar(struct vo *vo)
     float cx = p->planes[1].w / (float)p->planes[0].w;
     float cy = p->planes[1].h / (float)p->planes[0].h;
     static const float corners[4][2] = {{0, 0}, {1, 0}, {1, 1}, {0, 1}};
+    int units = p->split_bias ? 4 : 3;
 
-    for (int unit = 0; unit < 3; unit++) {
+    for (int unit = 0; unit < units; unit++) {
         glActiveTexture(GL_TEXTURE0 + unit);
         glEnable(GL_TEXTURE_RECTANGLE_EXT);
-        glBindTexture(GL_TEXTURE_RECTANGLE_EXT, p->planes[unit].id);
+        glBindTexture(GL_TEXTURE_RECTANGLE_EXT, p->planes[MPMIN(unit, 2)].id);
     }
 
     for (int i = 0; i < 3; i++) {
         struct chan_setup *cs = &p->chan[i];
         for (int unit = 0; unit < 3; unit++)
-            set_combiner_stage(unit, cs);
+            set_combiner_stage(unit, cs, p->split_bias);
+        if (p->split_bias)
+            set_bias_stage(cs);
         glColor4f(cs->o0, cs->o0, cs->o0, 1);
         glColorMask(i == 0, i == 1, i == 2, GL_FALSE);
         glBegin(GL_QUADS);
@@ -510,7 +538,7 @@ static void draw_planar(struct vo *vo)
 
     glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
     glColor4f(1, 1, 1, 1);
-    for (int unit = 2; unit >= 0; unit--) {
+    for (int unit = units - 1; unit >= 0; unit--) {
         glActiveTexture(GL_TEXTURE0 + unit);
         glTexEnvf(GL_TEXTURE_ENV, GL_RGB_SCALE, 1);
         glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_REPLACE);
