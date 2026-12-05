@@ -28,6 +28,7 @@
 #import <IOKit/IOKitLib.h>
 #import <AppKit/AppKit.h>
 #import <CoreVideo/CoreVideo.h>
+#include <math.h>
 #include <mach/mach.h>
 
 #if MAC_OS_X_VERSION_MIN_REQUIRED < 1060
@@ -666,20 +667,29 @@ static int vo_cocoa_ontop(struct vo *vo)
     return VO_TRUE;
 }
 
+static NSUInteger window_style_mask(bool border)
+{
+    if (border) {
+        return NSWindowStyleMaskTitled|NSWindowStyleMaskClosable|
+               NSWindowStyleMaskMiniaturizable|NSWindowStyleMaskResizable;
+    }
+    return NSWindowStyleMaskBorderless|NSWindowStyleMaskResizable;
+}
+
+// Largest window content area that fits the visible part of the screen.
+static NSRect visible_content_rect(struct vo *vo)
+{
+    struct vo_cocoa_state *s = vo->cocoa;
+    return [NSWindow contentRectForFrameRect:[s->current_screen visibleFrame]
+                                   styleMask:window_style_mask(vo->opts->border)];
+}
+
 static MpvVideoWindow *create_window(NSRect rect, NSScreen *s, bool border,
                                      MpvCocoaAdapter *adapter)
 {
-    int window_mask = 0;
-    if (border) {
-        window_mask = NSWindowStyleMaskTitled|NSWindowStyleMaskClosable|
-                      NSWindowStyleMaskMiniaturizable|NSWindowStyleMaskResizable;
-    } else {
-        window_mask = NSWindowStyleMaskBorderless|NSWindowStyleMaskResizable;
-    }
-
     MpvVideoWindow *w =
         [[MpvVideoWindow alloc] initWithContentRect:rect
-                                          styleMask:window_mask
+                                          styleMask:window_style_mask(border)
                                             backing:NSBackingStoreBuffered
                                               defer:NO
                                              screen:s];
@@ -870,13 +880,24 @@ static void vo_cocoa_config_window_on_main(void *p)
 
         NSRect r = [s->current_screen frame];
         // scale is always 1.0: backing rect == frame rect
-        struct mp_rect screenrc = {0, 0, r.size.width, r.size.height};
+        struct mp_rect monrc = {0, 0, r.size.width, r.size.height};
+        struct mp_rect screenrc = monrc;
+        struct m_geometry fit = {
+            .w = 100, .h = 100, .w_per = true, .h_per = true, .wh_valid = true,
+        };
+        if (!s->embedded) {
+            NSRect vr = visible_content_rect(vo);
+            screenrc = (struct mp_rect){
+                NSMinX(vr) - NSMinX(r), NSMaxY(r) - NSMaxY(vr),
+                NSMaxX(vr) - NSMinX(r), NSMaxY(r) - NSMinY(vr),
+            };
+        }
         struct vo_win_geometry geo;
         // 0.41 renamed vo_calc_window_geometry2 -> vo_calc_window_geometry and
         // added monitor-rect/force_pos/size-constraint params (see vo_sdl.c).
-        vo_calc_window_geometry(vo, opts, &screenrc, &screenrc,
+        vo_calc_window_geometry(vo, opts, &screenrc, &monrc,
                                 mpv_backing_scale_factor(s->current_screen),
-                                false, &geo, NULL);
+                                false, &geo, s->embedded ? NULL : &fit);
         vo_apply_window_geometry(vo, &geo);
 
         //flip y coordinates
@@ -1063,8 +1084,9 @@ static int vo_cocoa_control_on_main_thread(struct vo *vo, int request, void *arg
     }
     case VOCTRL_SET_UNFS_WINDOW_SIZE: {
         int *sz = arg;
-        NSRect r = NSMakeRect(0, 0, sz[0], sz[1]);
-        queue_new_video_size(vo, r.size.width, r.size.height);
+        NSSize vs = visible_content_rect(vo).size;
+        double f = MPMIN(1.0, MPMIN(vs.width / sz[0], vs.height / sz[1]));
+        queue_new_video_size(vo, lrint(sz[0] * f), lrint(sz[1] * f));
         return VO_TRUE;
     }
     case VOCTRL_VO_OPTS_CHANGED: {

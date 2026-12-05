@@ -253,9 +253,19 @@ static void mpv_set_menubar_hidden(BOOL hidden)
 
 - (void)setCenteredContentSize:(NSSize)ns
 {
-    [self setFrame:[self frameRect:[self frame] forCenteredContentSize:ns]
-           display:NO
-           animate:NO];
+    NSRect f  = [self frameRect:[self frame] forCenteredContentSize:ns];
+    NSRect vf = [([self screen] ?: [NSScreen mainScreen]) visibleFrame];
+
+    if (NSMaxX(f) > NSMaxX(vf))
+        f.origin.x = NSMaxX(vf) - NSWidth(f);
+    if (NSMinX(f) < NSMinX(vf))
+        f.origin.x = NSMinX(vf);
+    if (NSMinY(f) < NSMinY(vf))
+        f.origin.y = NSMinY(vf);
+    if (NSMaxY(f) > NSMaxY(vf))
+        f.origin.y = NSMaxY(vf) - NSHeight(f);
+
+    [self setFrame:f display:NO animate:NO];
 }
 
 - (NSRect)calculateWindowPositionForScreen:(NSScreen *)screen withoutBounds:(BOOL)withoutBounds
