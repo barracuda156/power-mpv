@@ -185,7 +185,6 @@ static void sdl_get_vsync(struct ra_ctx *ctx, struct vo_vsync_info *info)
     // SDL doesn't provide detailed vsync info
     info->vsync_duration = 0;
     info->skipped_vsyncs = 0;
-    info->last_queue_display_time = 0;
 }
 
 static bool sdl_init(struct ra_ctx *ctx)
