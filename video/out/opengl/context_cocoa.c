@@ -18,6 +18,7 @@
 #include <OpenGL/OpenGL.h>
 #include <AvailabilityMacros.h>
 #include <dlfcn.h>
+#include <string.h>
 #include "options/m_config.h"
 #include "video/out/cocoa_common.h"
 #include "context.h"
@@ -52,6 +53,15 @@ static void *cocoa_glgetaddr(const char *s)
     ret = dlsym(handle, s);
     dlclose(handle);
     return ret;
+}
+
+// The drawable is single-buffered, so glFlush() presents it and blocks until
+// vsync. Hide it from every user of this loader (libplacebo included).
+static void *cocoa_glgetaddr_noflush(const char *s)
+{
+    if (strcmp(s, "glFlush") == 0)
+        return (void *)glFlushDummy;
+    return cocoa_glgetaddr(s);
 }
 
 // On 10.5/10.6 there is exactly one OpenGL profile (legacy/compatibility);
@@ -129,10 +139,10 @@ static bool create_gl_context(struct ra_ctx *ctx)
     if (ctx->opts.want_alpha)
         CGLSetParameter(p->ctx, kCGLCPSurfaceOpacity, &(GLint){0});
 
-    mpgl_load_functions(gl, (void *)cocoa_glgetaddr, NULL, ctx->vo->log);
+    mpgl_load_functions(gl, (void *)cocoa_glgetaddr_noflush, NULL,
+                        ctx->vo->log);
     gl->SwapInterval = set_swap_interval;
-    p->Flush = gl->Flush;
-    gl->Flush = glFlushDummy;
+    p->Flush = cocoa_glgetaddr("glFlush");
 
     CGLReleasePixelFormat(p->pix);
 
