@@ -1340,14 +1340,11 @@ int vo_cocoa_control(struct vo *vo, int *events, int request, void *arg)
 
 - (void)windowWillStartLiveResize:(NSNotification *)notification
 {
-    // Make vo.c not do video timing, which would slow down resizing.
-    vo_event([self vout], VO_EVENT_LIVE_RESIZING);
     vo_cocoa_stop_displaylink([self vout]->cocoa);
 }
 
 - (void)windowDidEndLiveResize:(NSNotification *)notification
 {
-    vo_query_and_reset_events([self vout], VO_EVENT_LIVE_RESIZING);
     vo_cocoa_start_displaylink([self vout]->cocoa);
 }
 
