@@ -33,15 +33,15 @@ const struct gl_format gl_formats[] = {
     {"r",       GL_RED,      GL_RED,             T_U8,  F_TF | F_ES2RG},
     {"rg",      GL_RG,       GL_RG,              T_U8,  F_TF | F_ES2RG},
 
-    // GL2 legacy. Ignores possibly present FBO extensions (no CF flag set).
+    // GL2 legacy. RGB(A) are renderable only if MPGL_CAP_FB (see ra_gl.c).
     {"l8",    GL_LUMINANCE8, GL_LUMINANCE,       T_U8,  F_TF | F_GL2},
     {"la8", GL_LUMINANCE8_ALPHA8, GL_LUMINANCE_ALPHA, T_U8,  F_TF | F_GL2},
-    {"rgb8",    GL_RGB8,     GL_RGB,             T_U8,  F_TF | F_GL2},
-    {"rgba8",   GL_RGBA8,    GL_RGBA,            T_U8,  F_TF | F_GL2},
+    {"rgb8",    GL_RGB8,     GL_RGB,             T_U8,  F_CF | F_GL2},
+    {"rgba8",   GL_RGBA8,    GL_RGBA,            T_U8,  F_CF | F_GL2},
     {"l16",  GL_LUMINANCE16, GL_LUMINANCE,       T_U16, F_TF | F_GL2},
     {"la16", GL_LUMINANCE16_ALPHA16, GL_LUMINANCE_ALPHA, T_U16, F_TF | F_GL2},
-    {"rgb16",   GL_RGB16,    GL_RGB,             T_U16, F_TF | F_GL2},
-    {"rgba16",  GL_RGBA16,   GL_RGBA,            T_U16, F_TF | F_GL2},
+    {"rgb16",   GL_RGB16,    GL_RGB,             T_U16, F_CF | F_GL2},
+    {"rgba16",  GL_RGBA16,   GL_RGBA,            T_U16, F_CF | F_GL2},
 
     // ES3 legacy. This is literally to compensate for Apple bugs in their iOS
     // interop (can they do anything right?). ES3 still allows these formats,
@@ -75,6 +75,11 @@ const struct gl_format gl_formats[] = {
     {"rg32f",   GL_RG32F,    GL_RG,              T_FL,          F_CF | F_GL3 | F_GL2F},
     {"rgb32f",  GL_RGB32F,   GL_RGB,             T_FL,          F_CF | F_GL3 | F_GL2F},
     {"rgba32f", GL_RGBA32F,  GL_RGBA,            T_FL,          F_CF | F_GL3 | F_GL2F},
+
+    // GL 2.x with GL_ARB_texture_float only (no texture_rg).
+    {"rgb16f",  GL_RGB16F,   GL_RGB,             T_FL,  F_F16 | F_CF | F_GL2FLT},
+    {"rgba16f", GL_RGBA16F,  GL_RGBA,            T_FL,  F_F16 | F_CF | F_GL2FLT},
+    {"l16f", GL_LUMINANCE16F_ARB, GL_LUMINANCE,  T_FL,  F_F16 | F_TF | F_GL2FLT},
 
     // Note: we simply don't support float anything on ES2, despite extensions.
     // We also don't bother with non-filterable float formats, and we ignore
@@ -125,14 +130,16 @@ int gl_format_feature_flags(GL *gl)
             (gl->mpgl_caps & MPGL_CAP_ARB_FLOAT) &&
             (gl->mpgl_caps & MPGL_CAP_TEX_RG) &&
             (gl->mpgl_caps & MPGL_CAP_FB)) ? F_GL2F : 0)
+         | ((gl->version >= 200 && gl->version < 300 &&
+            (gl->mpgl_caps & MPGL_CAP_ARB_FLOAT)) ? F_GL2FLT : 0)
          | ((gl->version == 210 &&
             (gl->mpgl_caps & MPGL_CAP_TEX_RG)) ? F_GL2RG : 0)
          | ((gl->es == 200 &&
             (gl->mpgl_caps & MPGL_CAP_TEX_RG)) ? F_ES2RG : 0)
          | (gl->mpgl_caps & MPGL_CAP_APPLE_RGB_422 ? F_APPL : 0);
-    // F_GL2RG is a subset of F_GL2F; avoid duplicate format entries.
+    // F_GL2RG/F_GL2FLT are subsets of F_GL2F; avoid duplicate format entries.
     if (flags & F_GL2F)
-        flags &= ~F_GL2RG;
+        flags &= ~(F_GL2RG | F_GL2FLT);
     return flags;
 }
 

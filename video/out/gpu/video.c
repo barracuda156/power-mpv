@@ -1891,6 +1891,11 @@ static void reinit_scaler(struct gl_video *p, struct scaler *scaler,
     int size = scaler->kernel->size;
     int num_components = size > 2 ? 4 : size;
     const struct ra_format *fmt = ra_find_float16_format(p->ra, num_components);
+    if (!fmt && num_components == 2) {
+        // GL 2.x without texture_rg
+        num_components = 4;
+        fmt = ra_find_float16_format(p->ra, num_components);
+    }
     mp_assert(fmt);
 
     int width = (size + num_components - 1) / num_components; // round up
@@ -1904,7 +1909,7 @@ static void reinit_scaler(struct gl_video *p, struct scaler *scaler,
     for (int n = 0; n < lut_size; n++) {
         float *row = weights + n * stride;
         for (int i = size; i < stride; i++)
-            row[i] = row[i - num_components];
+            row[i] = i >= num_components ? row[i - num_components] : 0.0f;
     }
 
     bool use_1d = scaler->kernel->polar && (p->ra->caps & RA_CAP_TEX_1D);
@@ -2422,12 +2427,14 @@ static void pass_read_video(struct gl_video *p)
     }
 
     // If chroma textures are in a subsampled semi-planar format and rotated,
-    // introduce an explicit conversion pass to avoid breaking chroma scalers.
+    // or luminance-alpha, introduce an explicit conversion pass to avoid
+    // breaking chroma scalers.
     for (int n = 0; n < 4; n++) {
         if (img[n].tex && img[n].type == PLANE_CHROMA &&
             img[n].tex->params.format->num_components == 2 &&
-            p->image_params.rotate % 180 == 90 &&
-            p->ra_format.chroma_w != 1)
+            ((p->image_params.rotate % 180 == 90 &&
+              p->ra_format.chroma_w != 1) ||
+             img[n].tex->params.format->luminance_alpha))
         {
             GLSLF("// chroma fix for rotated plane %d\n", n);
             copy_image(p, &(int){0}, img[n]);
@@ -4011,6 +4018,9 @@ static void check_gl_features(struct gl_video *p)
     struct ra *ra = p->ra;
     bool have_float_tex = !!ra_find_float16_format(ra, 1);
     bool have_mglsl = ra->glsl_version >= 130; // modern GLSL
+    // Separable scalers only need desktop GLSL 1.20.
+    bool have_scaler_glsl = have_mglsl ||
+                            (!ra->glsl_es && ra->glsl_version >= 120);
     const struct ra_format *rg_tex = ra_find_unorm_format(p->ra, 1, 2);
     bool have_texrg = rg_tex && !rg_tex->luminance_alpha;
     bool have_compute = ra->caps & RA_CAP_COMPUTE;
@@ -4019,9 +4029,12 @@ static void check_gl_features(struct gl_video *p)
 
     const char *auto_fbo_fmts[] = {"rgba16f", "rgba16hf", "rgba16",
                                    "rgb10_a2", "rgba8", 0};
+    // Float targets are too slow on GL 2.x hardware without texture_rg.
+    const char *gl2_fbo_fmts[] = {"rgba16", "rgba8", "rgba16f", 0};
     const char *user_fbo_fmts[] = {p->opts.fbo_format, 0};
     const char **fbo_fmts = user_fbo_fmts[0] && strcmp(user_fbo_fmts[0], "auto")
-                          ? user_fbo_fmts : auto_fbo_fmts;
+                          ? user_fbo_fmts
+                          : (have_texrg ? auto_fbo_fmts : gl2_fbo_fmts);
     bool user_specified_fbo_fmt = fbo_fmts == user_fbo_fmts;
     bool fbo_test_result = false;
     bool have_fbo = false;
@@ -4085,7 +4098,9 @@ static void check_gl_features(struct gl_video *p)
         p->opts.tone_map.compute_peak = -1;
     }
 
-    p->forced_dumb_mode = p->opts.dumb_mode > 0 || !have_fbo || !have_texrg;
+    // Without texture_rg, only an explicit --gpu-dumb-mode=no avoids dumb mode.
+    p->forced_dumb_mode = p->opts.dumb_mode > 0 || !have_fbo ||
+                          (!have_texrg && p->opts.dumb_mode == 0);
     bool voluntarily_dumb = check_dumb_mode(p);
     if (p->forced_dumb_mode || voluntarily_dumb) {
         if (voluntarily_dumb) {
@@ -4141,7 +4156,7 @@ static void check_gl_features(struct gl_video *p)
             .target_prim = p->opts.target_prim,
             .target_peak = p->opts.target_peak,
         };
-        if (!have_fbo)
+        if (!have_fbo || !have_texrg)
             p->use_lut_3d = false;
         return;
     }
@@ -4158,7 +4173,8 @@ static void check_gl_features(struct gl_video *p)
             char *reason = NULL;
             if (!have_float_tex)
                 reason = "(float tex. missing)";
-            if (!have_mglsl)
+            bool sep = n != SCALER_TSCALE && !kernel->polar;
+            if (!(sep ? have_scaler_glsl : have_mglsl))
                 reason = "(GLSL version too old)";
             if (reason) {
                 MP_WARN(p, "Disabling scaler #%d %s %s.\n", n,

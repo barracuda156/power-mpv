@@ -160,6 +160,12 @@ typedef uint64_t GLuint64;
 #define GL_UNSIGNED_SHORT_8_8_APPLE       0x85BA
 #define GL_UNSIGNED_SHORT_8_8_REV_APPLE   0x85BB
 
+// --- GL_ARB_texture_float
+
+#ifndef GL_LUMINANCE16F_ARB
+#define GL_LUMINANCE16F_ARB               0x881E
+#endif
+
 // --- GL_ANGLE_translated_shader_source
 
 #define GL_TRANSLATED_SHADER_SOURCE_LENGTH_ANGLE 0x93A0
