@@ -48,6 +48,13 @@ uint64_t mp_raw_time_ns_from_mach(uint64_t mach_time)
     return mach_time * timebase_ratio_ns;
 }
 
+int64_t mp_time_ns_from_clock(clockid_t clk, int64_t clk_time)
+{
+    struct timespec ts;
+    clock_gettime(clk, &ts);
+    return mp_time_ns() - (MP_TIME_S_TO_NS(ts.tv_sec) + ts.tv_nsec - clk_time);
+}
+
 void mp_raw_time_init(void)
 {
     struct mach_timebase_info timebase;
