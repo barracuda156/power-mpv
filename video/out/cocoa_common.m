@@ -48,6 +48,7 @@
 
 #include "osdep/timer.h"
 #include "osdep/mac/app_objc.h"
+#include "osdep/mac/app_bridge.h"
 
 #include "options/options.h"
 #include "options/m_config.h"
@@ -841,6 +842,16 @@ static void cocoa_rm_screen_reconfiguration_observer(struct vo *vo)
         cocoa_screen_reconfiguration_observer, vo);
 }
 
+bool vo_cocoa_gl_double_buffer(struct vo *vo)
+{
+    struct macos_opts *opts =
+        mp_get_config_group(NULL, vo->global, &macos_conf);
+    int v = opts->macos_gl_double_buffer;
+    talloc_free(opts);
+    // auto: before 10.7 (AppKit 1138)
+    return v < 0 ? floor(NSAppKitVersionNumber) < 1138 : v;
+}
+
 struct set_opengl_ctx_call {
     struct vo *vo;
     CGLContextObj ctx;
@@ -861,17 +872,19 @@ static void vo_cocoa_set_opengl_ctx_on_main(void *p)
     // create the context NSOpenGL-side and export its CGLContextObj (that
     // accessor is public since 10.3) for context_cocoa.c to adopt in place
     // of the context it made.
-    NSOpenGLPixelFormatAttribute attrs[] = {
-        NSOpenGLPFAAccelerated,
+    NSOpenGLPixelFormatAttribute attrs[4] = {0};
+    int n = 0;
+    if (vo_cocoa_gl_double_buffer(c->vo))
+        attrs[n++] = NSOpenGLPFADoubleBuffer;
+    attrs[n++] = NSOpenGLPFAAccelerated;
+    int fixed = n;
 #if MAC_OS_X_VERSION_MIN_REQUIRED >= 1050
-        NSOpenGLPFAAllowOfflineRenderers,
+    attrs[n++] = NSOpenGLPFAAllowOfflineRenderers;
 #endif
-        0
-    };
     // Same fallback ladder as create_cgl_context(): drop trailing attributes
     // down to a bare accelerated format, never below that.
     NSOpenGLPixelFormat *fmt = nil;
-    for (int n = sizeof(attrs) / sizeof(attrs[0]) - 2; n >= 0 && !fmt; n--) {
+    for (n--; n >= fixed - 1 && !fmt; n--) {
         fmt = [[NSOpenGLPixelFormat alloc] initWithAttributes:attrs];
         attrs[n] = 0;
     }

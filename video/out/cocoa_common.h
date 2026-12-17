@@ -35,6 +35,9 @@ int vo_cocoa_config_window(struct vo *vo);
 int vo_cocoa_control(struct vo *vo, int *events, int request, void *arg);
 
 void vo_cocoa_swap_buffers(struct vo *vo);
+// Whether the GL context should be double-buffered (presented with
+// CGLFlushDrawable() instead of glFlush()).
+bool vo_cocoa_gl_double_buffer(struct vo *vo);
 // Returns the context actually put into use; on pre-10.6 targets this can be
 // a different one than passed in (created NSOpenGL-side), which the caller
 // must adopt.

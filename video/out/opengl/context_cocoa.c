@@ -29,6 +29,8 @@ struct priv {
     void (GLAPIENTRY *Flush)(void);
     CGLPixelFormatObj pix;
     CGLContextObj ctx;
+    bool double_buffer;
+    bool cleared;
 
     struct macos_opts *macos_opts;
 };
@@ -55,8 +57,8 @@ static void *cocoa_glgetaddr(const char *s)
     return ret;
 }
 
-// The drawable is single-buffered, so glFlush() presents it and blocks until
-// vsync. Hide it from every user of this loader (libplacebo included).
+// On a single-buffered drawable glFlush() presents it and blocks until vsync.
+// Hide it from every user of this loader (libplacebo included).
 static void *cocoa_glgetaddr_noflush(const char *s)
 {
     if (strcmp(s, "glFlush") == 0)
@@ -77,26 +79,24 @@ static CGLError create_cgl_context(struct ra_ctx *ctx)
 {
     struct priv *p = ctx->priv;
 
-    CGLPixelFormatAttribute attrs[] = {
-        // ordered by the inverse order of the most probably rejected
-        // attribute, to preserve the fallback code
-        kCGLPFAAccelerated,
-        // kCGLPFAAllowOfflineRenderers is 10.5+; omit it on 10.4.
+    // kCGLPFAAllowOfflineRenderers is 10.5+ and may be rejected under
+    // further restrictions; it is the only attribute dropped on failure.
+    CGLPixelFormatAttribute attrs[4] = {0};
+    int n = 0;
+    if (p->double_buffer)
+        attrs[n++] = kCGLPFADoubleBuffer;
+    attrs[n++] = kCGLPFAAccelerated;
+    int fixed = n;
 #if MAC_OS_X_VERSION_MIN_REQUIRED >= 1050
-        kCGLPFAAllowOfflineRenderers,
+    attrs[n++] = kCGLPFAAllowOfflineRenderers;
 #endif
-        0
-    };
 
     GLint npix;
     CGLError err;
-    int supported_attribute = MP_ARRAY_SIZE(attrs)-1;
 
     err = CGLChoosePixelFormat(attrs, &p->pix, &npix);
-    while (err == kCGLBadAttribute && supported_attribute > 1) {
-        // kCGLPFAAllowOfflineRenderers may be rejected under further
-        // restrictions; drop it and retry with just kCGLPFAAccelerated.
-        attrs[--supported_attribute] = 0;
+    while (err == kCGLBadAttribute && n > fixed) {
+        attrs[--n] = 0;
         err = CGLChoosePixelFormat(attrs, &p->pix, &npix);
     }
 
@@ -139,8 +139,9 @@ static bool create_gl_context(struct ra_ctx *ctx)
     if (ctx->opts.want_alpha)
         CGLSetParameter(p->ctx, kCGLCPSurfaceOpacity, &(GLint){0});
 
-    mpgl_load_functions(gl, (void *)cocoa_glgetaddr_noflush, NULL,
-                        ctx->vo->log);
+    mpgl_load_functions(gl, p->double_buffer ? (void *)cocoa_glgetaddr
+                                             : (void *)cocoa_glgetaddr_noflush,
+                        NULL, ctx->vo->log);
     gl->SwapInterval = set_swap_interval;
     p->Flush = cocoa_glgetaddr("glFlush");
 
@@ -157,11 +158,20 @@ static void cocoa_uninit(struct ra_ctx *ctx)
     vo_cocoa_uninit(ctx->vo);
 }
 
+static void cocoa_present(struct priv *p)
+{
+    if (p->double_buffer) {
+        CGLFlushDrawable(p->ctx);
+    } else {
+        p->Flush();
+    }
+}
+
 static void cocoa_swap_buffers(struct ra_ctx *ctx)
 {
     struct priv *p = ctx->priv;
     vo_cocoa_swap_buffers(ctx->vo);
-    p->Flush();
+    cocoa_present(p);
 }
 
 static bool cocoa_init(struct ra_ctx *ctx)
@@ -170,9 +180,12 @@ static bool cocoa_init(struct ra_ctx *ctx)
     GL *gl = &p->gl;
     p->macos_opts = mp_get_config_group(ctx, ctx->global, &macos_conf);
     vo_cocoa_init(ctx->vo);
+    p->double_buffer = vo_cocoa_gl_double_buffer(ctx->vo);
 
     if (!create_gl_context(ctx))
         goto fail;
+    MP_VERBOSE(ctx->vo, "Using a %s-buffered CGL context.\n",
+               p->double_buffer ? "double" : "single");
 
     struct ra_ctx_params params = {
         .swap_buffers = cocoa_swap_buffers,
@@ -195,7 +208,15 @@ static void resize(struct ra_ctx *ctx)
 
 static bool cocoa_reconfig(struct ra_ctx *ctx)
 {
+    struct priv *p = ctx->priv;
     vo_cocoa_config_window(ctx->vo);
+    // A new drawable has undefined contents.
+    for (int n = 0; !p->cleared && n < 1 + p->double_buffer; n++) {
+        p->gl.ClearColor(0, 0, 0, !ctx->opts.want_alpha);
+        p->gl.Clear(GL_COLOR_BUFFER_BIT);
+        cocoa_present(p);
+    }
+    p->cleared = true;
     resize(ctx);
     return true;
 }
