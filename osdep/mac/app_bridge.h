@@ -93,6 +93,7 @@ struct macos_opts {
     struct m_color macos_title_bar_color;
     int macos_fs_animation_duration;
     bool macos_force_dedicated_gpu;
+    int macos_gl_double_buffer;
     int macos_app_activation_policy;
     int macos_geometry_calculation;
     int macos_render_timer;

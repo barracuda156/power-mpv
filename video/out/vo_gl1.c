@@ -106,6 +106,8 @@ struct priv {
     bool opt_planar;
 
     CGLContextObj ctx;
+    bool double_buffer;
+    bool cleared;
 
     char *extensions;
     int gl_major, gl_minor;
@@ -142,19 +144,22 @@ static bool create_context(struct vo *vo)
 {
     struct priv *p = vo->priv;
 
-    CGLPixelFormatAttribute attrs[] = {
-        kCGLPFAAccelerated,
+    p->double_buffer = vo_cocoa_gl_double_buffer(vo);
+
+    CGLPixelFormatAttribute attrs[4] = {0};
+    int last = 0;
+    if (p->double_buffer)
+        attrs[last++] = kCGLPFADoubleBuffer;
+    attrs[last++] = kCGLPFAAccelerated;
+    int fixed = last;
 #if MAC_OS_X_VERSION_MIN_REQUIRED >= 1050
-        kCGLPFAAllowOfflineRenderers,
+    attrs[last++] = kCGLPFAAllowOfflineRenderers;
 #endif
-        0
-    };
     CGLPixelFormatObj pix = NULL;
     GLint npix = 0;
-    int last = MP_ARRAY_SIZE(attrs) - 1;
 
     CGLError err = CGLChoosePixelFormat(attrs, &pix, &npix);
-    while (err == kCGLBadAttribute && last > 1) {
+    while (err == kCGLBadAttribute && last > fixed) {
         attrs[--last] = 0;
         err = CGLChoosePixelFormat(attrs, &pix, &npix);
     }
@@ -182,6 +187,8 @@ static bool create_context(struct vo *vo)
 
     GLint interval = 1;
     CGLSetParameter(p->ctx, kCGLCPSwapInterval, &interval);
+    MP_VERBOSE(vo, "Using a %s-buffered CGL context.\n",
+               p->double_buffer ? "double" : "single");
     return true;
 }
 
@@ -354,6 +361,15 @@ static void resize(struct vo *vo)
     vo->want_redraw = true;
 }
 
+static void present(struct priv *p)
+{
+    if (p->double_buffer) {
+        CGLFlushDrawable(p->ctx);
+    } else {
+        glFlush();
+    }
+}
+
 static int reconfig(struct vo *vo, struct mp_image_params *params)
 {
     struct priv *p = vo->priv;
@@ -366,6 +382,13 @@ static int reconfig(struct vo *vo, struct mp_image_params *params)
 
     vo_cocoa_config_window(vo);
     CGLSetCurrentContext(p->ctx);
+
+    // A new drawable has undefined contents.
+    for (int n = 0; !p->cleared && n < 1 + p->double_buffer; n++) {
+        glClear(GL_COLOR_BUFFER_BIT);
+        present(p);
+    }
+    p->cleared = true;
 
     p->params = *params;
     p->have_frame = false;
@@ -655,7 +678,7 @@ static bool draw_frame(struct vo *vo, struct vo_frame *frame)
 static void flip_page(struct vo *vo)
 {
     vo_cocoa_swap_buffers(vo);
-    glFlush();
+    present(vo->priv);
 }
 
 static int control(struct vo *vo, uint32_t request, void *data)

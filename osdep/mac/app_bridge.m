@@ -70,6 +70,8 @@ const struct m_sub_options macos_conf = {
             OPT_CHOICE(macos_fs_animation_duration, {"default", -1}),
             M_RANGE(0, 1000)},
         {"macos-force-dedicated-gpu", OPT_BOOL(macos_force_dedicated_gpu)},
+        {"macos-gl-double-buffer", OPT_CHOICE(macos_gl_double_buffer,
+            {"auto", -1}, {"no", 0}, {"yes", 1})},
         {"macos-app-activation-policy", OPT_CHOICE(macos_app_activation_policy,
             {"regular", 0}, {"accessory", 1}, {"prohibited", 2})},
         {"macos-geometry-calculation", OPT_CHOICE(macos_geometry_calculation,
@@ -107,6 +109,7 @@ const struct m_sub_options macos_conf = {
     .defaults = &(const struct macos_opts){
         .macos_title_bar_color = {0, 0, 0, 0},
         .macos_fs_animation_duration = -1,
+        .macos_gl_double_buffer = -1,
         .macos_render_timer = RENDER_TIMER_CALLBACK,
         .macos_menu_shortcuts = true,
         .macos_bundle_path = (char *[]){

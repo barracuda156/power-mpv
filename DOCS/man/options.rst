@@ -7184,6 +7184,14 @@ them.
 
     macOS only.
 
+``--macos-gl-double-buffer=<auto|yes|no>``
+    Use a double-buffered OpenGL context with the legacy Cocoa backend
+    (``--gpu-context=cocoa`` and ``--vo=gl1``). With ``no`` the context is
+    single-buffered and presented with ``glFlush()``. ``auto`` (default)
+    enables it on Mac OS X older than 10.7.
+
+    macOS only.
+
 ``--cocoa-cb-sw-renderer=<yes|no|auto>``
     Use the Apple Software Renderer when using cocoa-cb (default: auto). If set
     to ``no`` the software renderer is never used and instead fails when a the
