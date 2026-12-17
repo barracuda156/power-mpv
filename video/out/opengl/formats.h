@@ -27,6 +27,7 @@ enum {
     F_APPL      = 1 << 8, // GL_APPLE_rgb_422
     F_GL2RG     = 1 << 9, // GL2.1-only with texture_rg (no float/FBO requirement)
     F_ES2RG     = 1 << 10, // ES2-only with GL_EXT_texture_rg
+    F_GL2FLT    = 1 << 11, // GL 2.x with texture_float (no texture_rg/FBO requirement)
 
     // Feature flags. They are additional and signal presence of features.
     F_CR        = 1 << 16, // color-renderable
